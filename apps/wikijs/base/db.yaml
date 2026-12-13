@@ -1,0 +1,49 @@
+# PostgreSQL 16 (alpine image, postgres user = uid 70) for wikijs. Password comes from Secret wikijs-secrets (made by scripts/seal-stack.sh).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wikijs-db
+  labels: {app.kubernetes.io/name: wikijs-db, app.kubernetes.io/part-of: wikijs}
+spec:
+  serviceName: wikijs-db
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: wikijs-db}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wikijs-db, app.kubernetes.io/part-of: wikijs}
+    spec:
+      securityContext: {runAsUser: 70, runAsGroup: 70, fsGroup: 70, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{containerPort: 5432, name: pg}]
+          env:
+            - {name: POSTGRES_DB, value: wiki}
+            - {name: POSTGRES_USER, valueFrom: {secretKeyRef: {name: wikijs-secrets, key: DB_USER}}}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: wikijs-secrets, key: DB_PASS}}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {exec: {command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}, periodSeconds: 10}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: wikijs-db}
+spec:
+  selector: {app.kubernetes.io/name: wikijs-db}
+  ports: [{port: 5432, targetPort: pg}]
+---
+# Only the wikijs app may talk to its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: wikijs-db-only-from-app}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: wikijs-db}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: wikijs}}}]
+      ports: [{port: 5432}]

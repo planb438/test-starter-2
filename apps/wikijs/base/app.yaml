@@ -1,0 +1,50 @@
+# Wiki.js 2 - team wiki / runbooks. Login and create the admin account on first visit.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wikijs
+  labels: {app.kubernetes.io/name: wikijs, app.kubernetes.io/part-of: wikijs}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: wikijs}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wikijs, app.kubernetes.io/part-of: wikijs}
+    spec:
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: wiki
+          image: ghcr.io/requarks/wiki:2
+          ports: [{containerPort: 3000, name: http}]
+          env:
+            - {name: DB_TYPE, value: postgres}
+            - {name: DB_HOST, value: wikijs-db}
+            - {name: DB_PORT, value: "5432"}
+            - {name: DB_NAME, value: wiki}
+            - {name: DB_USER, valueFrom: {secretKeyRef: {name: wikijs-secrets, key: DB_USER}}}
+            - {name: DB_PASS, valueFrom: {secretKeyRef: {name: wikijs-secrets, key: DB_PASS}}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 20, periodSeconds: 10}
+          resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 768Mi}}
+
+---
+apiVersion: v1
+kind: Service
+metadata: {name: wikijs}
+spec:
+  selector: {app.kubernetes.io/name: wikijs}
+  ports: [{port: 80, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wikijs
+  annotations:
+    cert-manager.io/cluster-issuer: lab-ca
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: [wiki.lab.local], secretName: wikijs-tls}]
+  rules:
+    - host: wiki.lab.local
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: wikijs, port: {number: 80}}}}]
