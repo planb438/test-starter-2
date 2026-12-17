@@ -4,8 +4,11 @@
 
 - name: Wait for first-boot unattended-upgrades to finish (holds the apt lock)
   ansible.builtin.shell: |
+    # [u] stops pgrep matching this script itself; ($| ) skips the always-running unattended-upgrade-shutdown helper
     for i in $(seq 1 180); do
-      pgrep -f unattended-upgr >/dev/null || fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || exit 0
+      if ! pgrep -f '[u]nattended-upgrade($| )' >/dev/null \
+         && ! fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1 \
+         && ! systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service; then exit 0; fi
       sleep 5
     done
     echo "still busy after 15 min"; exit 1

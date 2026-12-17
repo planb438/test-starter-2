@@ -1,17 +1,24 @@
-# Kyverno (namespaced Policy): NodePort and hostPort are refused in this namespace.
-apiVersion: kyverno.io/v1
-kind: Policy
+# Kyverno 1.20 removed the old kyverno.io Policy; this is the CEL-based ValidatingPolicy.
+# NodePort Services are refused in this lab's namespace: use a ClusterIP Service + Ingress (Traefik).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
-  name: no-nodeport
+  name: lab-04-no-nodeport
+  annotations:
+    policies.kyverno.io/title: No NodePort Services in lab 04
 spec:
-  background: true
-  rules:
-    - name: block-nodeport
-      match:
-        any: [{resources: {kinds: [Service]}}]
-      validate:
-        failureAction: Enforce
-        message: "NodePort is not allowed here. Use a ClusterIP Service + Ingress (Traefik)."
-        pattern:
-          spec:
-            =(type): "!NodePort"
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [lab-04-ingress-tls]
+  validations:
+    - expression: "!has(object.spec.type) || object.spec.type != 'NodePort'"
+      message: "NodePort is not allowed here. Use a ClusterIP Service + Ingress (Traefik)."
