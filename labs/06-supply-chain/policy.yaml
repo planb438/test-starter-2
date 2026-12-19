@@ -1,0 +1,59 @@
+# Kyverno 1.20 removed the old kyverno.io Policy; these are the CEL-based ValidatingPolicies.
+# Scoped to this lab's namespace only, so they can't break the platform.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: lab-06-image-rules
+  annotations:
+    policies.kyverno.io/title: "Lab 06: pinned tags + trusted registries"
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [lab-06-supply-chain]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+  validations:
+    - expression: >-
+        variables.images.all(i,
+          i.split('/')[i.split('/').size() - 1].contains(':') && !i.endsWith(':latest'))
+      message: "Pin an image version; ':latest' or no tag is not allowed."
+    - expression: >-
+        variables.images.all(i,
+          ['ghcr.io/', 'registry.k8s.io/', 'quay.io/', 'nginxinc/', 'docker.io/nginxinc/'].exists(p, i.startsWith(p)))
+      message: "Images must come from ghcr.io, registry.k8s.io, quay.io or docker.io/nginxinc."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: lab-06-prefer-digest
+  annotations:
+    policies.kyverno.io/title: "Lab 06: images pinned by digest (report only)"
+spec:
+  validationActions: [Audit]          # report only; next step is Deny + cosign image verification
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [lab-06-supply-chain]
+  validations:
+    - expression: >-
+        object.spec.containers.all(c, c.image.contains('@sha256:'))
+      message: "Production images should be pinned by digest (@sha256:...)."
